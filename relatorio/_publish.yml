@@ -1,0 +1,4 @@
+- source: relatorio_medallion_bigquery_final.qmd
+  quarto-pub:
+    - id: 5e3d4070-2d3a-4e37-a50c-5379defd208d
+      url: https://jenniferlopes.quarto.pub/bigquery-pam

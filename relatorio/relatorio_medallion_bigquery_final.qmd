@@ -1,0 +1,272 @@
+---
+title: "Análise da Produção de Grãos no Brasil"
+subtitle: "Ingestão via BigQuery, transformação em arquitetura Medallion e consumo analítico com R/dbplyr"
+author: "Jennifer Luz Lopes"
+date: today
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Ver código"
+    css: estilo.css
+---
+
+## Contexto
+
+Este relatório apresenta uma análise da produção de grãos no Brasil utilizando dados oficiais do IBGE/Pesquisa Agrícola Municipal (PAM), processados em ambiente cloud com Google BigQuery e analisados em R através do pacote dbplyr.
+
+> O objetivo é demonstrar um pipeline de dados completo, da ingestão à geração de resultados.
+
+## Arquitetura do Pipeline
+
+O projeto segue a arquitetura Medallion (Bronze, Silver e Gold), estruturada em cinco etapas:
+
+### 1. Ingestão de dados (Bronze)
+
+Os dados da PAM/IBGE foram extraídos do datalake público da Base dos Dados, hospedado no BigQuery. Nesta camada, os dados permanecem em formato bruto com filtros mínimos aplicados apenas às culturas de interesse, preservando a integridade original e permitindo reprocessamento futuro quando necessário.
+
+### 2. Transformação (Silver)
+
+A camada Silver consolida dados limpos e padronizados, incluindo:
+
+-   Cálculo de métricas produtivas: produtividade, valor por tonelada e eficiência de uso da terra
+-   Classificações regionais e produtivas
+-   Tratamento de valores inconsistentes e outliers
+
+Tabelas agregadas por município e unidade federativa reduzem o volume de dados e preparam a base para análises subsequentes, priorizando qualidade.
+
+### 3. Análises (Gold)
+
+A camada Gold contém tabelas orientadas a questões de negócio, incluindo:
+
+-   Evolução temporal da produção nacional
+-   Ranking estadual de produtividade
+-   Especialização regional da produção
+-   Concentração produtiva e identificação de municípios emergentes
+
+As métricas são pré-calculadas e armazenadas no BigQuery para consumo.
+
+### 4. Consumo via R e BigQuery
+
+-   O acesso aos dados ocorre diretamente no BigQuery através do dbplyr, que traduz operações R para SQL.
+
+-   As consultas executam exclusivamente sobre tabelas Gold, garantindo menor volume processado e maior eficiência de custos.
+
+-   
+
+    ## A função collect() é utilizada apenas na etapa final, quando os dados já estão agregados.
+
+## Configuração do Ambiente
+
+```{r}
+#| message: false
+#| warning: false
+library(pacman)
+pacman::p_load(
+  DBI, bigrquery, dbplyr,
+  dplyr, ggplot2, scales)
+
+# Conexão com o dataset Gold no BigQuery
+# Assume que as tabelas da camada Gold estão no dataset com sufixo "_gold"
+con <- DBI::dbConnect(
+  bigrquery::bigquery(),
+  project = Sys.getenv("GCP_PROJECT_ID", "pipeline-pam"),
+  dataset = paste0(Sys.getenv("BQ_DATASET_ID", "analise_lavouras"), "_gold"),
+  billing = Sys.getenv("GCP_PROJECT_ID", "pipeline-pam"))
+```
+
+------------------------------------------------------------------------
+
+## Café com R
+
+```{r}
+cafe_pal <- c(
+  "Soja"  = "#224573",  # azul escuro
+  "Milho" = "#6FA8DC",  # azul claro
+  "Arroz" = "#6B4F4F"   # marrom intenso
+)
+
+cafe_bg    <- "#F7F2EE"
+cafe_strip <- "#BFA5A0"
+
+theme_cafe <- function(base_size = 13) {
+  theme_classic(base_size = base_size) +
+    theme(
+      plot.background  = element_rect(fill = cafe_bg, color = NA),
+      panel.background = element_rect(fill = cafe_bg, color = NA),
+      panel.grid.major = element_line(color = "grey85"),
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = cafe_strip, color = NA),
+      strip.text       = element_text(face = "bold"),
+      axis.text        = element_text(color = "#2F2F2F"),
+      axis.title       = element_text(face = "bold"),
+      plot.title       = element_text(face = "bold", size = 16),
+      plot.subtitle    = element_text(size = 12),
+      legend.position  = "top",
+      legend.title     = element_blank())
+}
+```
+
+------------------------------------------------------------------------
+
+## Evolução Temporal da Produção Nacional
+
+Nesta seção examinamos a evolução da produção de grãos (Soja, Milho e Arroz) a partir do ano 2000. A consulta é realizada no dataset Gold e agrupa os dados por ano e produto.
+
+### Consulta no BigQuery (dbplyr)
+
+```{r}
+gold_evolucao <- tbl(con, "gold_evolucao_temporal") |>
+  filter(ano >= 2000) |>
+  select(ano, produto_grupo, producao_total_ton, produtividade_media)
+
+# Exibir SQL gerado para conferência (boa prática)
+dbplyr::sql_render(gold_evolucao)
+```
+
+### Coleta final
+
+```{r}
+df_evolucao <- gold_evolucao |> collect()
+```
+
+### Visualização
+
+```{r}
+ggplot(
+  df_evolucao,
+  aes(x = ano, y = producao_total_ton / 1e6, color = produto_grupo)) +
+  geom_line(linewidth = 1.3) +
+  geom_point(size = 2.5) +
+  scale_color_manual(values = cafe_pal) +
+  scale_y_continuous(labels = label_number(suffix = " M t")) +
+  labs(
+    title = "Evolução da Produção Nacional de Grãos",
+    subtitle = "Soja, Milho e Arroz",
+    x = NULL,
+    y = "Produção (Milhões de toneladas)") +
+  theme_cafe()
+```
+
+------------------------------------------------------------------------
+
+## Ranking de Estados por Produtividade
+
+Aqui selecionamos os 10 estados com maior produtividade média no último ano disponível, separando por cultura. A consulta utiliza os dados da tabela `gold_ranking_estados`.
+
+```{r}
+gold_ranking <- tbl(con, "gold_ranking_estados") |>
+  filter(rank_producao <= 10)
+
+dbplyr::sql_render(gold_ranking)
+
+df_ranking <- gold_ranking |> collect()
+```
+
+```{r}
+ggplot(
+  df_ranking,
+  aes(
+    x = reorder(sigla_uf, prod_media),
+    y = prod_media,
+    fill = produto_grupo
+  )) +
+  geom_col(width = 0.7) +
+  coord_flip() +
+  facet_wrap(~ produto_grupo, scales = "free_y") +
+  scale_fill_manual(values = cafe_pal) +
+  labs(
+    title = "Top 10 Estados em Produtividade Média",
+    subtitle = "Ranking por cultura – último ano disponível",
+    x = NULL,
+    y = "Produtividade (t/ha)") +
+  theme_cafe() +
+  theme(legend.position = "none")
+```
+
+------------------------------------------------------------------------
+
+## Especialização Regional
+
+Esta análise mostra a participação de cada região na produção nacional para cada cultura. Utilizamos a tabela `gold_perfil_regional` para computar a especialização.
+
+```{r}
+gold_regional <- tbl(con, "gold_perfil_regional") |>
+  select(regiao, produto_grupo, especializacao_regional)
+
+dbplyr::sql_render(gold_regional)
+
+df_regional <- gold_regional |> collect()
+```
+
+```{r}
+ggplot(
+  df_regional,
+  aes(
+    x = regiao,
+    y = especializacao_regional,
+    fill = produto_grupo)) +
+  geom_col(position = "dodge", width = 0.75) +
+  facet_wrap(~ produto_grupo) +
+  scale_fill_manual(values = cafe_pal) +
+  labs(
+    title = "Especialização Regional da Produção",
+    x = NULL,
+    y = "Participação na Produção Nacional (%)") +
+  theme_cafe() +
+  theme(
+    axis.text.x = element_text(angle = 30, hjust = 1),
+    legend.position = "none")
+```
+
+------------------------------------------------------------------------
+
+## Municípios Emergentes
+
+A tabela `gold_municipios_emergentes` contém os municípios que apresentaram maiores ganhos de produtividade ou crescimento de produção nos últimos anos. Apresentamos os top registros para cada cultura.
+
+```{r}
+gold_emergentes <- tbl(con, "gold_municipios_emergentes") |>
+  arrange(desc(crescimento_producao_pct))
+
+dbplyr::sql_render(gold_emergentes)
+
+df_emergentes <- gold_emergentes |> collect()
+```
+
+```{r}
+head(df_emergentes, 10)
+```
+
+------------------------------------------------------------------------
+
+## Conclusões
+
+-   A produção brasileira de grãos apresenta **crescimento consistente**, com destaque para a **soja**;
+-   Estados líderes combinam **escala produtiva** e **ganhos de produtividade**;
+-   Há forte **especialização regional**, refletindo vantagens comparativas;
+-   Municípios emergentes indicam **dinâmicas locais de inovação e eficiência**.
+
+## Encerramento da Conexão
+
+```{r}
+DBI::dbDisconnect(con)
+```
+
+## Links e referências
+
+### Fonte de Dados
+
+**Base dos Dados IBGE – [PAM Lavoura Temporária (BigQuery)](https://basedosdados.org/dataset/fc403b40-a7e1-40e7-9efe-910847b45a69?table=bd9b2960-361f-4465-be23-baaadaaf266d)**
+
+### Tabelas do BigQuery
+
+**ID Projeto:** pipeline-pam
+
+[análise_lavouras_bronze](https://console.cloud.google.com/bigquery?ws=!1m4!1m3!3m2!1spipeline-pam!2sanalise_lavouras_bronze)
+
+[análise_lavouras_silver](https://console.cloud.google.com/bigquery?ws=!1m4!1m3!3m2!1spipeline-pam!2sanalise_lavouras_silver)
+
+[análise_lavouras_gold](https://console.cloud.google.com/bigquery?ws=!1m4!1m3!3m2!1spipeline-pam!2sanalise_lavouras_gold)
