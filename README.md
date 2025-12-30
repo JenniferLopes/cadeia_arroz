@@ -1,8 +1,8 @@
 # Análise da Produção de Grãos no Brasil
 
-## Ingestão via BigQuery, transformação em arquitetura Medallion e consumo analítico com R/dbplyr
+## Ingestão via BigQuery, transformação em arquitetura Medallion e consumo de dados com R/dbplyr
 
-Este projeto implementa um pipeline analítico completo em arquitetura Medallion (Bronze, Silver e Gold) para análise de lavouras temporárias no Brasil (soja, milho e arroz), utilizando dados oficiais do IBGE PAM, ingestão via BigQuery, processamento em R e consumo analítico com o pacote dbplyr.
+Este projeto implementa um pipeline completo em arquitetura Medallion (Bronze, Silver e Gold) para análise de lavouras temporárias no Brasil (soja, milho e arroz), utilizando dados oficiais do IBGE PAM, ingestão via BigQuery, processamento em R e consumo de dados do BigQuery com o pacote dbplyr.
 
 **Objetivos:**
 
